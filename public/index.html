@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Video loop</title><script src="/htmx.min.js" defer></script>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #11171d; color: #e5edf4; }
+    body { max-width: 760px; margin: 40px auto; padding: 0 20px; line-height: 1.6; }
+    h1 { margin-bottom: 0; } h2 { font-size: 1rem; color: #9bb1c5; }
+    section { background: #1a242e; padding: 16px 24px; border-radius: 12px; margin: 20px 0; }
+    .title { font-size: 1.4rem; } small { color: #9bb1c5; } li { padding: 8px; }
+    li small { display: block; } .current { color: #80e4c1; } .error { color: #ffb7a9; }
+    code, p { overflow-wrap: anywhere; } #offline { color: #ffb7a9; }
+  </style>
+</head>
+<body>
+  <h1>Video loop</h1><small>Sequential playback · Six-video buffer</small>
+  <p id="offline" hidden>Connection lost. Displayed status may be stale; reconnecting…</p>
+  <main hx-get="/status" hx-trigger="load, every 2s" hx-swap="innerHTML">Loading status…</main>
+  <script>
+    document.addEventListener('htmx:afterRequest', event => {
+      document.getElementById('offline').hidden = event.detail.successful;
+    });
+  </script>
+</body>
+</html>

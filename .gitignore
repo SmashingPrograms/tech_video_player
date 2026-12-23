@@ -1,1 +1,43 @@
+# Local video list, cache, and runtime state
 videos.txt
+videos/
+data/
+playlist.m3u8*
+*.plist
+
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+coverage/
+.nyc_output/
+.cache/
+*.tsbuildinfo
+
+# Local environment configuration (keep example files trackable)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Logs and temporary files
+*.log
+logs/
+*.pid
+*.pid.lock
+*.tmp
+*.swp
+*.swo
+*~
+
+# macOS and Windows metadata
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+
+# Local editor settings
+.idea/
+.vscode/
