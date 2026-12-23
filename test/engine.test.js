@@ -134,3 +134,21 @@ test('instance lock prevents two servers using the same cache', t => {
   assert.throws(() => acquireLock(root), /already running/);
   release(); acquireLock(root)();
 });
+
+test('manual retry bypasses backoff, preserves failures, and prevents overlapping downloads', async t => {
+  const { engine } = fixture(t);
+  assert.equal(engine.retryNow().status, 409);
+  engine.downloader = async () => { throw new Error('403 Forbidden'); };
+  await engine.tick(); await engine.downloadTask;
+  assert.equal(engine.state.retry.retries, 1);
+  let fail;
+  let starts = 0;
+  engine.downloader = () => { starts++; return new Promise((_resolve, reject) => { fail = reject; }); };
+  assert.equal(engine.retryNow().status, 202);
+  assert.equal(engine.state.retry.retries, 1);
+  assert.equal(engine.retryNow().status, 409);
+  assert.equal(starts, 1);
+  fail(new Error('403 again')); await engine.downloadTask;
+  assert.equal(engine.state.retry.retries, 2);
+  assert.ok(engine.state.retry.nextAttempt > Date.now());
+});

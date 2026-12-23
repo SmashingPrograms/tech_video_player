@@ -26,6 +26,8 @@ npm start
 
 Visit **http://127.0.0.1:3000**. The app downloads the first six videos, one at a time, then creates **`playlist.m3u8` in this project directory**. Open that file in IINA. Keep the app running while IINA plays. HTMX is served locally; the dashboard does not need a CDN.
 
+The dashboard includes live, scrollable code blocks with full yt-dlp stdout and stderr, including retry history. Logs survive app restarts in `data/download-logs/` and are deleted when their video leaves the rolling cache. Output from processes run before logging was enabled cannot be recovered.
+
 The dashboard shows the saved current video, IINA connection/pause status, download progress, failed-attempt count, next retry time, and six cache slots. `/api/status` exposes the same state as JSON. The server listens only on the local machine.
 
 ## Playback and storage behavior
@@ -35,7 +37,7 @@ The dashboard shows the saved current video, IINA connection/pause status, downl
 - The on-disk playlist always starts at the saved current video, followed by contiguous downloaded successors. Previous files remain in the cache for the retention period but are omitted from this reopening playlist. Reopen the project playlist, rather than an old IINA history entry. This guarantees the starting **video**; exact timestamp restoration is left to IINA's own resume setting.
 - The running IINA queue is updated through IPC without restarting the current file. Merely rewriting an M3U file would not update an already-open queue.
 - At the end of `videos.txt`, the next downloaded occurrence is video 1 again. Even lists shorter than six work: each occurrence gets a separate cache slot.
-- If a download fails, the app waits **30 minutes after the failed attempt** before trying that file again. Failed-attempt counts and deadlines survive app restarts. Every successful download resets the counter to zero. The first failure shows 1; the next failed retry shows 2.
+- If a download fails, the app waits **30 minutes after the failed attempt** before trying that file again. Failed-attempt counts and deadlines survive app restarts. Click **Retry now** to bypass the wait; the dashboard displays the backend response and the logs show the result. Duplicate requests cannot start overlapping downloads. `POST /api/retry` provides the same action with a JSON response. Every successful download resets the counter to zero. The first failure shows 1; the next failed retry shows 2.
 - Missing videos are never skipped. IINA waits at the last available video's end and resumes when its successor becomes available. `keep-open=yes` is needed for this behavior. Pausing mid-video is respected.
 - Only the app's numbered directories under `videos/managed/` are deleted, using filesystem removal (not Trash). Unrelated files in `videos/` are untouched and are not automatically imported. yt-dlp partial files may temporarily consume additional space; failures clean their slot before retrying. Downloads are capped at 1080p; this is a six-video limit, not a byte quota.
 - State lives in `data/state.json`, written with atomic replacement. A lock prevents two app instances from operating on the same cache. If IINA is unavailable, downloads can finish filling the buffer, but the saved playhead does not advance.

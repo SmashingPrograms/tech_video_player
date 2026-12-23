@@ -11,6 +11,8 @@ export class Engine {
     this.downloader = downloader;
     this.media = path.join(root, 'videos', 'managed');
     this.statePath = path.join(root, 'data', 'state.json');
+    this.logsDirectory = path.join(root, 'data', 'download-logs');
+    fs.mkdirSync(this.logsDirectory, { recursive: true });
     this.playlist = path.join(root, 'playlist.m3u8');
     this.player = { connected: false, managed: false, paused: false };
     this.stopping = false;
@@ -100,6 +102,11 @@ export class Engine {
       delete this.state.files[name];
       changed = true;
     }
+    for (const name of fs.readdirSync(this.logsDirectory)) {
+      if (/^\d+\.log$/.test(name) && !keep.has(name.slice(0, -4)) && Number(name.slice(0, -4)) !== this.active?.seq) {
+        fs.unlinkSync(path.join(this.logsDirectory, name));
+      }
+    }
     if (changed) this.save();
   }
   startDownload() {
@@ -112,15 +119,20 @@ export class Engine {
     if (this.state.retry?.seq === seq && Date.now() < this.state.retry.nextAttempt) return;
     this.abort = new AbortController();
     this.active = { seq, progress: 'Starting yt-dlp…' };
+    const log = text => fs.appendFileSync(path.join(this.logsDirectory, `${seq}.log`), text);
+    log(`\n--- ${new Date().toISOString()} · Video ${seq % this.urls.length + 1} · Starting yt-dlp ---\n`);
     this.downloadTask = this.downloader(this.urls[seq % this.urls.length], this.directory(seq), {
       signal: this.abort.signal,
+      onLog: log,
       onProgress: progress => { if (this.active?.seq === seq) this.active.progress = progress; }
     }).then(file => {
+      log(`\n--- ${new Date().toISOString()} · Download completed ---\n`);
       this.state.files[seq] = file;
       this.state.retry = null;
       this.save();
       this.writePlaylist();
     }).catch(error => {
+      log(`\n--- ${new Date().toISOString()} · ${this.stopping ? 'Interrupted' : 'Failed'}: ${error.message} ---\n`);
       if (this.stopping) return;
       this.state.retry = failedAttempt(this.state.retry, seq, error.message);
       this.save();
@@ -129,6 +141,18 @@ export class Engine {
     }).finally(() => { this.active = null; });
     // Save/cleanup errors are fatal, allowing the supervisor to restart safely.
     this.downloadTask.catch(error => { this.fatal = error; });
+  }
+  retryNow() {
+    if (this.stopping || this.fatal) return { ok: false, status: 503, message: 'The app is stopping or unavailable.' };
+    if (this.active) return { ok: false, status: 409, message: `Video ${this.active.seq % this.urls.length + 1} is already downloading.` };
+    const seq = windowFor(this.state.current).find(n => !this.state.files[n]);
+    if (seq === undefined || this.state.retry?.seq !== seq) {
+      return { ok: false, status: 409, message: 'There is no failed download waiting to retry.' };
+    }
+    this.state.retry.nextAttempt = 0;
+    this.save();
+    this.startDownload();
+    return { ok: true, status: 202, message: `Retry started for Video ${seq % this.urls.length + 1}. Watch the logs for the result.`, seq };
   }
   async tick() {
     if (this.fatal) throw this.fatal;
@@ -148,6 +172,15 @@ export class Engine {
     this.wake?.();
     this.abort?.abort();
     await this.downloadTask?.catch(() => {});
+  }
+  logs() {
+    return fs.readdirSync(this.logsDirectory).filter(name => /^\d+\.log$/.test(name))
+      .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)))
+      .map(name => {
+        const seq = Number(name.slice(0, -4));
+        return { seq, number: seq % this.urls.length + 1,
+          text: fs.readFileSync(path.join(this.logsDirectory, name), 'utf8') };
+      });
   }
   status() {
     const describe = seq => ({ seq, number: seq % this.urls.length + 1, cycle: Math.floor(seq / this.urls.length) + 1,

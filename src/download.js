@@ -2,20 +2,26 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
-export async function download(url, directory, { signal, onProgress = () => {} } = {}) {
+export async function download(url, directory, { signal, onProgress = () => {}, onLog = () => {} } = {}) {
   await fs.mkdir(directory, { recursive: true });
   return new Promise((resolve, reject) => {
     let output = '', errors = '';
     const child = spawn(process.env.YT_DLP || 'yt-dlp', [
-      '--ignore-config', '--no-playlist', '--no-simulate', '--newline', '--progress',
+      '--ignore-config', '--no-playlist', '--no-simulate', '--no-quiet', '--newline', '--progress',
       '--retries', '0', '--fragment-retries', '0', '--extractor-retries', '0',
       '--socket-timeout', '30', '--no-keep-fragments',
       '-f', 'bv*[height<=1080]+ba/b[height<=1080]', '--merge-output-format', 'mkv',
       '--print', 'after_move:%()j', '-o', path.join(directory, 'video.%(ext)s'), '--', url
     ], { signal, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => child.kill('SIGKILL'), 4 * 60 * 60 * 1000);
-    child.stdout.on('data', chunk => { output = (output + chunk).slice(-2_000_000); });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      onLog(chunk);
+      output = (output + chunk).slice(-2_000_000);
+    });
     child.stderr.on('data', chunk => {
+      onLog(chunk);
       errors = (errors + chunk).slice(-4000);
       onProgress(errors.trim().split('\n').at(-1));
     });

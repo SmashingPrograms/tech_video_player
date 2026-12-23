@@ -10,15 +10,46 @@
     section { background: #1a242e; padding: 16px 24px; border-radius: 12px; margin: 20px 0; }
     .title { font-size: 1.4rem; } small { color: #9bb1c5; } li { padding: 8px; }
     li small { display: block; } .current { color: #80e4c1; } .error { color: #ffb7a9; }
+    pre { max-height: 420px; overflow: auto; padding: 16px; background: #0b1015; border: 1px solid #344454; border-radius: 8px; font-size: 12px; line-height: 1.5; white-space: pre; }
+    pre code { overflow-wrap: normal; }
+    button { background: #80e4c1; color: #11171d; border: 0; border-radius: 6px; padding: 10px 16px; font: inherit; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    .success { color: #80e4c1; }
+    h3 { font-size: 0.95rem; }
     code, p { overflow-wrap: anywhere; } #offline { color: #ffb7a9; }
   </style>
 </head>
 <body>
   <h1>Video loop</h1><small>Sequential playback · Six-video buffer</small>
   <p id="offline" hidden>Connection lost. Displayed status may be stale; reconnecting…</p>
-  <main hx-get="/status" hx-trigger="load, every 2s" hx-swap="innerHTML">Loading status…</main>
+  <main hx-get="/status" hx-trigger="load, every 2s, retry-updated from:body" hx-swap="innerHTML">Loading status…</main>
+  <div id="retry-result" role="status" aria-live="polite"></div>
+  <section><h2>yt-dlp terminal logs</h2><small>Full stdout and stderr for retained videos, including every retry.</small>
+    <div id="download-logs" hx-get="/logs" hx-trigger="load, every 2s, retry-updated from:body" hx-swap="innerHTML">Loading logs…</div>
+  </section>
   <script>
+    let logScroll = {};
+    document.addEventListener('htmx:beforeSwap', event => {
+      if (event.detail.target.id === 'retry-result') {
+        event.detail.shouldSwap = true;
+        event.detail.isError = false;
+      }
+    });
+    document.addEventListener('htmx:beforeSwap', event => {
+      if (event.detail.target.id !== 'download-logs') return;
+      logScroll = Object.fromEntries([...event.detail.target.querySelectorAll('pre')].map(pre =>
+        [pre.id, { top: pre.scrollTop, left: pre.scrollLeft, follow: pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30 }]));
+    });
+    document.addEventListener('htmx:afterSwap', event => {
+      if (event.detail.target.id !== 'download-logs') return;
+      event.detail.target.querySelectorAll('pre').forEach(pre => {
+        const previous = logScroll[pre.id];
+        pre.scrollTop = !previous || previous.follow ? pre.scrollHeight : previous.top;
+        pre.scrollLeft = previous?.left || 0;
+      });
+    });
     document.addEventListener('htmx:afterRequest', event => {
+      if (event.detail.target?.id === 'retry-result') return;
       document.getElementById('offline').hidden = event.detail.successful;
     });
   </script>
