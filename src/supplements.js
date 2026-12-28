@@ -79,24 +79,6 @@ async function metadata(url, flat, signal, log) {
   return JSON.parse(output);
 }
 
-// Normalize each part separately to bound memory and support mixed codecs and silent clips.
-export async function merge(parts, dir, signal, log) {
-  const manifest = [];
-  for (const [i,file] of parts.entries()) {
-    const audio = await run('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=index','-of','csv=p=0',file],signal,log);
-    const name = 'normalized-'+i+'.mkv';
-    await run('ffmpeg',['-nostdin','-v','error','-y','-i',file,...(audio.trim()?[]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']),
-      '-map','0:v:0','-map',audio.trim()?'0:a:0':'1:a:0','-vf','scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30',
-      '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2',...(audio.trim()?[]:['-shortest']),path.join(dir,name)],signal,log);
-    manifest.push("file '"+name+"'");
-  }
-  fs.writeFileSync(path.join(dir,'concat.txt'),manifest.join('\n')+'\n');
-  const result = path.join(dir,'playlist.mkv');
-  await run('ffmpeg',['-nostdin','-v','error','-y','-f','concat','-i',path.join(dir,'concat.txt'),'-c','copy',result+'.tmp.mkv'],signal,log);
-  fs.renameSync(result+'.tmp.mkv',result);
-  return result;
-}
-
 export class Supplements {
   constructor(root, catalog, changed) {
     this.root = path.join(root,'videos','supplementary');
@@ -112,6 +94,17 @@ export class Supplements {
       const key = createHash('sha256').update(row.url+' '+item.url).digest('hex');
       const job = saved.jobs?.find(j=>j.key===key) || { ...item,key,parent:row.url,status:'pending',attempts:0 };
       if (job.status === 'working' || (job.file && !fs.existsSync(job.file))) { job.status='pending'; delete job.file; this.data.manual=false; }
+      // Older completed playlists may only have a merged file. Keep those playable.
+      if (job.list && job.members && !job.file) {
+        const complete = job.members.every((_,i)=>job.parts?.[i] && fs.existsSync(job.parts[i]));
+        if (complete) {
+          job.status='ready';
+          delete job.error;
+        } else if (job.status==='ready') {
+          job.status='pending';
+          this.data.manual=false;
+        }
+      }
       this.data.jobs.push(job);
     }
     this.controller = new AbortController();
@@ -121,7 +114,15 @@ export class Supplements {
   get complete() { return this.data.jobs.every(j=>j.status==='ready'); }
   get approved() { return this.complete || Boolean(this.data.manual); }
   entries(parent) {
-    return this.approved ? this.data.jobs.filter(j=>j.parent===parent && j.status==='ready' && j.file).sort((a,b)=>a.time-b.time) : [];
+    if (!this.approved) return [];
+    return this.data.jobs.filter(job=>job.parent===parent && job.status==='ready')
+      .sort((a,b)=>a.time-b.time).flatMap(job=>{
+        if (job.file) return [job];
+        return (job.members || []).map((member,index)=>({
+          key:job.key+'/'+index, file:job.parts[index],
+          title:job.title+' · '+(index+1)+'/'+job.members.length+' · '+member.title
+        }));
+      });
   }
   approve() { this.data.manual=true; this.save(); this.changed(); }
   retry() {
@@ -182,21 +183,16 @@ export class Supplements {
       try { j.parts[i]=(await download(watch(m.id),path.join(parts,String(i)),{signal,onLog:log})).path; }
       finally { this.data.next=Date.now()+PAUSE; this.save(); }
     }
-    if (j.members.length) {
-      this.activity=j.list?'Combining '+j.title:'Finishing '+j.title;
-      const output=j.list ? await merge(j.members.map((_,i)=>j.parts[i]),dir,signal,log) : j.parts[0];
+    if (!j.list && j.members.length) {
+      const output=j.parts[0];
       const title=Array.from(j.title || j.id).slice(0,42).join('').replace(/[\x00-\x1f/:]/g,'_');
       const destination=path.join(dir,'Supplementary - '+title+path.extname(output));
       if (fs.existsSync(destination)) fs.unlinkSync(destination);
       fs.linkSync(output,destination);
       j.file=destination;
-      if (j.list) fs.unlinkSync(output);
     }
     j.status='ready'; delete j.error; this.save();
-    if (j.list) {
-      fs.rmSync(parts,{recursive:true,force:true});
-      for (const name of fs.readdirSync(dir)) if (/^normalized-\d+\.mkv$/.test(name)) fs.unlinkSync(path.join(dir,name));
-    }
+
   }
   tick() {
     if (this.task || this.controller.signal.aborted) return;

@@ -52,7 +52,7 @@ export class Engine {
     if (this.state.slotOrder[seq%n] === this.urls[seq%n]) return seq;
     return Math.floor(seq/n)*n + this.state.slotOrder.indexOf(this.urls[seq%n]);
   }
-  queue() {
+  queue(resume=true) {
     const result=[];
     for (const seq of windowFor(this.state.current).filter(n=>n>=this.state.current)) {
       const lecture=this.state.files[seq];
@@ -62,6 +62,7 @@ export class Engine {
         result.push({seq, path:job.file, key:job.key, label:lecture.title+' supplementary content — '+job.title});
       }
     }
+    if (!resume) return result;
     const offset=result.findIndex(item=>item.seq===this.state.current && item.key===this.state.extra && item.key);
     return offset>0 ? result.slice(offset) : result;
   }
@@ -89,7 +90,7 @@ export class Engine {
       let entry = Object.entries(this.state.files).find(([, file]) => file.path === currentPath);
       let extra;
       if (!entry) {
-        const item = this.queue().find(q => q.key && q.path === currentPath);
+        const item = this.queue(false).find(q => q.key && q.path === currentPath);
         if (item) { entry=[item.seq]; extra=item.key; }
       }
       this.player.managed = Boolean(entry);
@@ -221,7 +222,7 @@ export class Engine {
   status() {
     const describe = seq => ({ seq, number: seq % this.urls.length + 1, cycle: Math.floor(seq / this.urls.length) + 1,
       url: this.urls[seq % this.urls.length], title: this.state.files[seq]?.title || `Video ${seq % this.urls.length + 1}` });
-    return { supplementary: {approved:this.supp.approved, complete:this.supp.complete, active:this.state.extra && this.supp.data.jobs.find(j=>j.key===this.state.extra)?.title}, ready: this.state.ready, player: this.player, current: describe(this.state.current),
+    return { supplementary: {approved:this.supp.approved, complete:this.supp.complete, active:this.state.extra && this.supp.entries(this.urls[this.state.current%this.urls.length]).find(j=>j.key===this.state.extra)?.title}, ready: this.state.ready, player: this.player, current: describe(this.state.current),
       download: this.active ? { ...this.active, video: describe(this.active.seq) } : null,
       retry: this.state.retry, playlist: this.playlist,
       window: windowFor(this.state.current).map(seq => ({ ...describe(seq), extras:this.supp.entries(this.urls[seq%this.urls.length]).length, available: Boolean(this.state.files[seq]), current: seq === this.state.current })) };

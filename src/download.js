@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
-export async function download(url, directory, { signal, onProgress = () => {}, onLog = () => {} } = {}) {
+export async function download(url, directory, { signal, format = 'bv*[height<=1080]+ba/b[height<=1080]', onProgress = () => {}, onLog = () => {} } = {}) {
   await fs.mkdir(directory, { recursive: true });
   return new Promise((resolve, reject) => {
     let output = '', errors = '';
@@ -10,7 +10,7 @@ export async function download(url, directory, { signal, onProgress = () => {}, 
       '--ignore-config', '--no-playlist', '--no-simulate', '--no-quiet', '--newline', '--progress',
       '--retries', '0', '--fragment-retries', '0', '--extractor-retries', '0',
       '--socket-timeout', '30', '--no-keep-fragments',
-      '-f', 'bv*[height<=1080]+ba/b[height<=1080]', '--merge-output-format', 'mkv',
+      '-f', format, '--merge-output-format', 'mkv',
       '--print', 'after_move:{"filepath":%(filepath)j,"title":%(title)j}', '-o', path.join(directory, 'video.%(ext)s'), '--', url
     ], { signal, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => child.kill('SIGKILL'), 4 * 60 * 60 * 1000);
