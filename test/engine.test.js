@@ -55,7 +55,7 @@ test('bootstrap downloads six; playing fourth deletes first and appends seventh'
   await engine.tick(); await engine.downloadTask; await engine.tick();
   assert.equal(fs.existsSync(path.join(root, 'videos/managed/0')), false);
   assert.deepEqual(Object.keys(engine.state.files), ['1', '2', '3', '4', '5', '6']);
-  assert.equal(player.playlist[0].filename, player.path);
+  assert.deepEqual(player.playlist.slice(3).map(item=>item.filename), engine.queue().map(item=>item.path));
   assert.equal(player.playlist.at(-1).filename, engine.state.files[6].path);
   assert.equal(player['time-pos'], 45);
   assert.equal(fs.readFileSync(engine.playlist, 'utf8').split('\n')[1], player.path);

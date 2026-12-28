@@ -85,7 +85,15 @@ export class Engine {
   }
   async pollPlayer() {
     try {
-      const currentPath = await this.ipc(['get_property', 'path']);
+      const currentPath = await this.ipc(['get_property', 'path']).catch(async error => {
+        if (error.message === 'property unavailable' && await this.ipc(['get_property', 'idle-active'])) return null;
+        throw error;
+      });
+      if (currentPath === null) {
+        this.player = { connected:true, managed:false, idle:true };
+        return;
+      }
+      this.player.idle = false;
       this.player.connected = true;
       let entry = Object.entries(this.state.files).find(([, file]) => file.path === currentPath);
       let extra;
@@ -110,11 +118,15 @@ export class Engine {
       await this.ipc(['set_property', 'loop-playlist', 'no']);
       await this.ipc(['set_property', 'loop-file', 'no']);
       const actual = await this.ipc(['get_property', 'playlist']);
-      if (JSON.stringify(actual.map(item => item.filename)) !== JSON.stringify(expected)) {
+      // mpv retains played entries. Only the suffix starting at the playing file matters.
+      const index = actual.findIndex(item => item.playing || item.current);
+      const remaining = actual.slice(index < 0 ? Math.max(0,actual.findIndex(item=>item.filename===currentPath)) : index);
+      const prefixMatches = actual.length - remaining.length < 6 && remaining.length > 0 && remaining.every((item,i)=>item.filename===expected[i]);
+      if (!prefixMatches || remaining.length !== expected.length) {
         // Recheck before altering the live queue; playback may have advanced during IPC.
         if (await this.ipc(['get_property', 'path']) !== currentPath) return;
-        await this.ipc(['playlist-clear']); // Keeps current video and playback position.
-        for (const file of expected.slice(1)) await this.ipc(['loadfile', file, 'append']);
+        if (!prefixMatches) await this.ipc(['playlist-clear']);
+        for (const file of expected.slice(prefixMatches ? remaining.length : 1)) await this.ipc(['loadfile', file, 'append']);
       }
       if (expected.length > 1 && await this.ipc(['get_property', 'eof-reached'])) {
         // keep-open paused at EOF waiting for a download, so continue once ready.

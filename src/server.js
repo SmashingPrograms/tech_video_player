@@ -68,7 +68,7 @@ app.get('/logs', (_req, res) => {
 app.get('/status', (_req, res) => {
   if (!engine) return res.send('<p>Starting…</p>');
   const s = engine.status();
-  const player = !s.player.connected ? 'IINA disconnected — saved current video retained' : !s.player.managed ? 'IINA is playing an unrelated file' : s.player.paused ? 'Paused' : 'Playing';
+  const player = !s.player.connected ? 'IINA disconnected — saved current video retained' : s.player.idle ? 'IINA is open · no video loaded' : !s.player.managed ? 'IINA is playing an unrelated file' : s.player.paused ? 'Paused' : 'Playing';
   const next = s.download ? `${s.download.video.title}: ${s.download.progress}` : s.retry ? `Waiting to retry video ${s.retry.seq % engine.urls.length + 1} at ${new Date(s.retry.nextAttempt).toLocaleString()}` : 'Buffer is ready';
   res.send(`<section><h2>${escape(player)}</h2><p class="title">${escape(s.current.title)}</p>${s.supplementary.active?'<p>Supplementary · '+escape(s.supplementary.active)+'</p>':''}<p>Video ${s.current.number} · Cycle ${s.current.cycle}</p></section>
     <section><h2>Next download</h2><p>${escape(next)}</p><p>Failed attempts: ${s.retry?.retries || 0} · retry delay: 30 minutes</p>${s.retry ? `<p class="error">${escape(s.retry.error)}</p><button type="button" hx-post="/retry" hx-target="#retry-result" hx-swap="innerHTML" hx-disabled-elt="this" ${s.download ? 'disabled' : ''}>${s.download ? 'Retry in progress…' : 'Retry now'}</button>` : ''}</section>
