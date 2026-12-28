@@ -11,7 +11,7 @@ export async function download(url, directory, { signal, onProgress = () => {}, 
       '--retries', '0', '--fragment-retries', '0', '--extractor-retries', '0',
       '--socket-timeout', '30', '--no-keep-fragments',
       '-f', 'bv*[height<=1080]+ba/b[height<=1080]', '--merge-output-format', 'mkv',
-      '--print', 'after_move:%()j', '-o', path.join(directory, 'video.%(ext)s'), '--', url
+      '--print', 'after_move:{"filepath":%(filepath)j,"title":%(title)j}', '-o', path.join(directory, 'video.%(ext)s'), '--', url
     ], { signal, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => child.kill('SIGKILL'), 4 * 60 * 60 * 1000);
     child.stdout.setEncoding('utf8');

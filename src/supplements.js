@@ -66,9 +66,17 @@ async function run(bin, args, signal, log) {
   catch (err) { throw Error((err.stderr || err.message).slice(-1800)); }
 }
 async function metadata(url, flat, signal, log) {
-  const out = await run(process.env.YT_DLP || 'yt-dlp', ['--ignore-config','--abort-on-error','--skip-download',flat?'--flat-playlist':'--no-playlist','-J','--',url],signal,log);
-  const { id,title,timestamp,upload_date,entries } = JSON.parse(out);
-  return { id,title,timestamp,upload_date, ...(flat && { ids: entries.map(e => source(e.id).id) }) };
+  const args = ['--ignore-config','--abort-on-error','--skip-download','--sleep-requests','1','--output-na-placeholder','null'];
+  if (flat) {
+    // One small record per listed entry. No formats or media URLs are needed here.
+    const template = '{"id":%(id)j,"title":%(playlist_title)j}';
+    const output = await run(process.env.YT_DLP || 'yt-dlp', [...args,'--flat-playlist','--print',template,'--',url],signal,log);
+    const entries = output.trim() ? output.trimEnd().split('\n').map(line=>JSON.parse(line)) : [];
+    return {title:entries[0]?.title || url, ids:entries.map(entry=>source(entry.id).id)};
+  }
+  const template = '{"id":%(id)j,"title":%(title)j,"timestamp":%(timestamp)j,"upload_date":%(upload_date)j}';
+  const output = await run(process.env.YT_DLP || 'yt-dlp',[...args,'--no-playlist','--print',template,'--',url],signal,log);
+  return JSON.parse(output);
 }
 
 // Normalize each part separately to bound memory and support mixed codecs and silent clips.
@@ -132,6 +140,9 @@ export class Supplements {
   }
   async info(url, log) {
     if (!this.data.metadata[url]) {
+      this.activity='Reading upload metadata: '+url;
+      await delay(Math.max(0,(this.nextLookup || 0)-Date.now()),undefined,{signal:this.controller.signal});
+      this.nextLookup=Date.now()+5000;
       this.data.metadata[url]=await metadata(url,false,this.controller.signal,log);
       this.save();
     }
