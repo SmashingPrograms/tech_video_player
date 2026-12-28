@@ -1,5 +1,54 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Supplementary downloads</title><script defer src="/htmx.min.js"></script>
-<style>:root{color-scheme:dark;font:16px/1.5 system-ui;background:#101820;color:#e5edf4}body{max-width:850px;margin:2rem auto;padding:0 1rem}a{color:#80e4c1}section{padding:1rem;background:#1a242e;border-radius:8px;margin:1rem 0}li{margin:.7rem 0}small{display:block;color:#adc3cf}button{padding:.6rem;margin-right:1rem;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#ffb7a9}</style></head>
+<style>:root{color-scheme:dark;font:16px/1.5 system-ui;background:#101820;color:#e5edf4}body{max-width:850px;margin:2rem auto;padding:0 1rem}a{color:#80e4c1}section{padding:1rem;background:#1a242e;border-radius:8px;margin:1rem 0}li{margin:.7rem 0}small{display:block;color:#adc3cf}button{padding:.6rem;margin-right:1rem;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#ffb7a9}#terminal pre{max-height:26rem;overflow:auto;background:#0b1015;color:#e5edf4;padding:1rem;border-radius:6px;white-space:pre;overflow-wrap:normal}</style></head>
 <body><a href="/">← Playback dashboard</a><h1>Supplementary downloads</h1>
-<div role="status" id="result"></div><main hx-get="/supplementary/status" hx-trigger="load, every 4s, refresh-supp from:body">Loading…</main></body></html>
+<section id="terminal"><details><summary>Supplementary terminal logs</summary>
+<h2 id="log-title">Active download</h2><small id="log-state"></small>
+<pre tabindex="0"><code id="output"></code></pre></details></section>
+<div role="status" id="result"></div><main hx-get="/supplementary/status" hx-trigger="load, every 4s, refresh-supp from:body">Loading…</main><script>
+const panel=document.querySelector('#terminal details');
+const output=document.querySelector('#output');
+const message=document.querySelector('#log-state');
+let view, pinned=false;
+function select(button) {
+  if (!button || view?.key===button.dataset.logKey) return;
+  view={key:button.dataset.logKey, offset:0, decoder:new TextDecoder(), reading:false};
+  output.replaceChildren();
+  document.querySelector('#log-title').textContent=button.dataset.logTitle;
+  message.textContent='';
+}
+async function refreshLog() {
+  if (!panel.open) return;
+  if (!pinned) select(document.querySelector('[data-active]'));
+  const current=view;
+  if (!current) { message.textContent='Choose a source below to view its log.'; return; }
+  if (current.reading) return;
+  current.reading=true;
+  try {
+    while (panel.open && view===current) {
+      const response=await fetch('/supplementary/log/'+current.key+'?offset='+current.offset);
+      if (!response.ok) throw Error();
+      const bytes=await response.arrayBuffer();
+      if (view!==current) break;
+      if (!bytes.byteLength) {
+        message.textContent=current.offset?'Up to date':'No output captured for this source yet.';
+        break;
+      }
+      const pre=output.parentElement;
+      const follow=pre.scrollHeight-pre.scrollTop-pre.clientHeight<32;
+      output.append(document.createTextNode(current.decoder.decode(bytes,{stream:true})));
+      current.offset+=bytes.byteLength;
+      if (follow) pre.scrollTop=pre.scrollHeight;
+    }
+  } catch { if (view===current) message.textContent='Connection lost. Retrying…'; }
+  finally { current.reading=false; }
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-log-key]');
+  if (!button) return;
+  pinned=true; select(button); panel.open=true;
+  panel.scrollIntoView({block:'start'}); refreshLog();
+});
+panel.addEventListener('toggle',refreshLog);
+setInterval(refreshLog,2000);
+</script></body></html>

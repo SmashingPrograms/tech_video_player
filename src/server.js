@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,18 @@ app.post(['/retry', '/api/retry'], (req, res) => {
   res.send(`<p class="${result.ok ? 'success' : 'error'}">${escape(result.message)}</p>`);
 });
 app.get('/supplementary', (_req,res)=>res.sendFile(path.join(root,'public/supplementary.html')));
+app.get('/supplementary/log/:key', (req,res)=>{
+  const job=engine.supp.data.jobs.find(j=>j.key===req.params.key);
+  if (!job) return res.sendStatus(404);
+  const file=path.join(engine.supp.logsDir,job.key+'.log');
+  if (!fs.existsSync(file)) return res.status(204).end();
+  const offset=Number(req.query.offset || 0);
+  if (!Number.isSafeInteger(offset) || offset<0) return res.sendStatus(400);
+  const end=Math.min(fs.statSync(file).size,offset+128*1024);
+  if (offset>=end) return res.status(204).end();
+  res.type('application/octet-stream');
+  fs.createReadStream(file,{start:offset,end:end-1}).on('error',()=>res.destroy()).pipe(res);
+});
 app.get('/supplementary/status', (_req,res)=>{
   const supp=engine.supp;
   const jobs=supp.data.jobs;
@@ -39,7 +52,7 @@ app.get('/supplementary/status', (_req,res)=>{
     ${engine.catalog.map((row,i)=>{
       const group=jobs.filter(j=>j.parent===row.url);
       if (!group.length) return '';
-      return `<section><h2>Lecture ${i+1}</h2><ol>${group.map(j=>`<li>${escape(j.title || j.id)}<small>${j.list?'Playlist':'Video'} · ${j.status} · Attempts: ${j.attempts}${j.members?' · '+Object.keys(j.parts || {}).length+'/'+j.members.length+' files downloaded':''}</small>${j.error?'<pre>'+escape(j.error)+'</pre>':''}</li>`).join('')}</ol></section>`;
+      return `<section><h2>Lecture ${i+1}</h2><ol>${group.map(j=>`<li>${escape(j.title || j.id)}<small>${j.list?'Playlist':'Video'} · ${j.status} · Attempts: ${j.attempts}${j.members?' · '+Object.keys(j.parts || {}).length+'/'+j.members.length+' files downloaded':''}</small><button type="button" data-log-key="${escape(j.key)}" data-log-title="${escape(j.title || j.id)}" ${j.status==='working'?'data-active':''}>View terminal log</button>${j.error?'<pre>'+escape(j.error)+'</pre>':''}</li>`).join('')}</ol></section>`;
     }).join('')}`);
 });
 app.post(['/supplementary/retry','/supplementary/approve'],(req,res)=>{

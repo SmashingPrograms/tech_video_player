@@ -53,30 +53,38 @@ export function eligible(member, lecture) {
   throw Error('Exact upload time required for same-day cutoff: ' + member.id);
 }
 
-async function run(bin, args, signal) {
-  try { return (await exec(bin,args,{ signal, maxBuffer: 64*1024*1024, timeout: bin === 'ffmpeg' ? 8*3600000 : 600000 })).stdout; }
+async function run(bin, args, signal, log) {
+  try {
+    log?.('\n$ ' + [bin,...args].map(arg=>JSON.stringify(arg)).join(' ') + '\n');
+    const task = exec(bin,args,{ signal, maxBuffer: 64*1024*1024, timeout: bin === 'ffmpeg' ? 8*3600000 : 600000 });
+    if (log) for (const stream of [task.child.stdout, task.child.stderr]) {
+      stream.setEncoding('utf8');
+      stream.on('data', log);
+    }
+    return (await task).stdout;
+  }
   catch (err) { throw Error((err.stderr || err.message).slice(-1800)); }
 }
-async function metadata(url, flat, signal) {
-  const out = await run(process.env.YT_DLP || 'yt-dlp', ['--ignore-config','--abort-on-error','--skip-download',flat?'--flat-playlist':'--no-playlist','-J','--',url],signal);
+async function metadata(url, flat, signal, log) {
+  const out = await run(process.env.YT_DLP || 'yt-dlp', ['--ignore-config','--abort-on-error','--skip-download',flat?'--flat-playlist':'--no-playlist','-J','--',url],signal,log);
   const { id,title,timestamp,upload_date,entries } = JSON.parse(out);
   return { id,title,timestamp,upload_date, ...(flat && { ids: entries.map(e => source(e.id).id) }) };
 }
 
 // Normalize each part separately to bound memory and support mixed codecs and silent clips.
-export async function merge(parts, dir, signal) {
+export async function merge(parts, dir, signal, log) {
   const manifest = [];
   for (const [i,file] of parts.entries()) {
-    const audio = await run('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=index','-of','csv=p=0',file],signal);
+    const audio = await run('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=index','-of','csv=p=0',file],signal,log);
     const name = 'normalized-'+i+'.mkv';
     await run('ffmpeg',['-nostdin','-v','error','-y','-i',file,...(audio.trim()?[]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']),
       '-map','0:v:0','-map',audio.trim()?'0:a:0':'1:a:0','-vf','scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30',
-      '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2',...(audio.trim()?[]:['-shortest']),path.join(dir,name)],signal);
+      '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2',...(audio.trim()?[]:['-shortest']),path.join(dir,name)],signal,log);
     manifest.push("file '"+name+"'");
   }
   fs.writeFileSync(path.join(dir,'concat.txt'),manifest.join('\n')+'\n');
   const result = path.join(dir,'playlist.mkv');
-  await run('ffmpeg',['-nostdin','-v','error','-y','-f','concat','-i',path.join(dir,'concat.txt'),'-c','copy',result+'.tmp.mkv'],signal);
+  await run('ffmpeg',['-nostdin','-v','error','-y','-f','concat','-i',path.join(dir,'concat.txt'),'-c','copy',result+'.tmp.mkv'],signal,log);
   fs.renameSync(result+'.tmp.mkv',result);
   return result;
 }
@@ -85,6 +93,8 @@ export class Supplements {
   constructor(root, catalog, changed) {
     this.root = path.join(root,'videos','supplementary');
     this.filename = path.join(root,'data','supplementary.json');
+    this.logsDir = path.join(root,'data','supplementary-logs');
+    fs.mkdirSync(this.logsDir,{recursive:true});
     this.changed = changed;
     this.catalog = catalog;
     const signature = JSON.stringify(catalog.filter(r=>r.extras.length));
@@ -120,31 +130,31 @@ export class Supplements {
     }
     this.save();
   }
-  async info(url) {
+  async info(url, log) {
     if (!this.data.metadata[url]) {
-      this.data.metadata[url]=await metadata(url,false,this.controller.signal);
+      this.data.metadata[url]=await metadata(url,false,this.controller.signal,log);
       this.save();
     }
     return this.data.metadata[url];
   }
-  async prepare(j) {
+  async prepare(j, log) {
     const signal = this.controller.signal;
     const dir = path.join(this.root,j.key);
     fs.mkdirSync(dir,{recursive:true});
     if (!j.members) {
       if (j.list) {
-        const lecture = await this.info(j.parent);
-        const list = await metadata(j.url,true,signal);
+        const lecture = await this.info(j.parent,log);
+        const list = await metadata(j.url,true,signal,log);
         j.title=list.title;
         const members=[];
         for (const id of list.ids) {
-          const info=await this.info(watch(id));
+          const info=await this.info(watch(id),log);
           if (eligible(info,lecture)) members.push(info);
         }
         members.sort((a,b)=>interval(a)[0]-interval(b)[0]);
         j.members=members;
       } else {
-        const info=await this.info(j.url);
+        const info=await this.info(j.url,log);
         j.members=[info]; j.title=info.title;
       }
       j.time=j.members.length ? interval(j.members[0])[0] : 0;
@@ -157,12 +167,13 @@ export class Supplements {
       this.activity='Waiting to download '+m.title;
       await delay(Math.max(0,this.data.next-Date.now()),undefined,{signal});
       this.activity='Downloading '+m.title;
-      try { j.parts[i]=(await download(watch(m.id),path.join(parts,String(i)),{signal})).path; }
+      log('\n--- yt-dlp · '+m.title+' · '+watch(m.id)+' ---\n');
+      try { j.parts[i]=(await download(watch(m.id),path.join(parts,String(i)),{signal,onLog:log})).path; }
       finally { this.data.next=Date.now()+PAUSE; this.save(); }
     }
     if (j.members.length) {
       this.activity=j.list?'Combining '+j.title:'Finishing '+j.title;
-      const output=j.list ? await merge(j.members.map((_,i)=>j.parts[i]),dir,signal) : j.parts[0];
+      const output=j.list ? await merge(j.members.map((_,i)=>j.parts[i]),dir,signal,log) : j.parts[0];
       const title=Array.from(j.title || j.id).slice(0,42).join('').replace(/[\x00-\x1f/:]/g,'_');
       const destination=path.join(dir,'Supplementary - '+title+path.extname(output));
       if (fs.existsSync(destination)) fs.unlinkSync(destination);
@@ -181,7 +192,10 @@ export class Supplements {
     const job=this.data.jobs.find(j=>j.status==='pending');
     if (!job) return;
     job.status='working'; job.attempts++; this.activity='Reading metadata'; this.save();
-    this.task=this.prepare(job).catch(e=>{
+    const log = text => fs.appendFileSync(path.join(this.logsDir,job.key+'.log'),text);
+    log('\n--- '+new Date().toISOString()+' · Attempt '+job.attempts+' · '+job.id+' ---\n');
+    this.task=this.prepare(job, log).then(()=>log('\n--- Completed ---\n')).catch(e=>{
+      log('\n--- '+e.message+' ---\n');
       job.status=this.controller.signal.aborted?'pending':'failed'; job.error=e.message; this.save();
     }).finally(()=>{this.task=null; this.activity=null; this.changed();});
   }
