@@ -1,8 +1,9 @@
+import { parseCatalog, Supplements } from './supplements.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { command } from './ipc.js';
 import { download } from './download.js';
-import { windowFor, forwardQueue, failedAttempt } from './model.js';
+import { windowFor, failedAttempt } from './model.js';
 
 export class Engine {
   constructor(root, { ipc = command, downloader = download, socket = process.env.IINA_SOCKET || '/tmp/tech-video-player.sock' } = {}) {
@@ -18,13 +19,21 @@ export class Engine {
     this.stopping = false;
     fs.mkdirSync(this.media, { recursive: true });
     fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
-    this.urls = fs.readFileSync(path.join(root, 'videos.txt'), 'utf8').split(/\r?\n/)
-      .map(s => s.trim()).filter(s => s && !s.startsWith('#'));
-    if (!this.urls.length || this.urls.some(s => { try { return !['https:', 'http:'].includes(new URL(s).protocol); } catch { return true; } })) {
-      throw new Error('videos.txt must contain one HTTP(S) video URL per line');
-    }
+    this.catalog = parseCatalog(fs.readFileSync(path.join(root,'videos.txt'),'utf8'));
+    this.urls = this.catalog.map(row => row.url);
     this.state = fs.existsSync(this.statePath) ? JSON.parse(fs.readFileSync(this.statePath, 'utf8')) :
       { version: 1, urls: this.urls, current: 0, files: {}, ready: false, retry: null };
+    // Keep physical cache slots stable while moving the logical playhead by lecture URL.
+    const old = this.state.urls;
+    this.state.slotOrder ||= old;
+    if (JSON.stringify(old) !== JSON.stringify(this.urls) && old.length === this.urls.length &&
+        new Set(old).size === old.length && new Set(this.urls).size === old.length && this.urls.every(url => old.includes(url))) {
+      const remap = seq => Math.floor(seq / old.length)*old.length + this.urls.indexOf(old[seq % old.length]);
+      this.state.current = remap(this.state.current);
+      this.state.files = Object.fromEntries(Object.entries(this.state.files).map(([seq,f]) => [remap(Number(seq)),f]));
+      if (this.state.retry) this.state.retry.seq = remap(this.state.retry.seq);
+      this.state.urls = this.urls;
+    }
     if (this.state.version !== 1 || !Number.isSafeInteger(this.state.current) || this.state.current < 0 || !this.state.files ||
       JSON.stringify(this.urls) !== JSON.stringify(this.state.urls)) {
       throw new Error('State is invalid or videos.txt changed. Restore the list or follow the README reset instructions.');
@@ -34,21 +43,40 @@ export class Engine {
       if (!fs.existsSync(file.path)) delete this.state.files[seq];
     }
     if (!Object.keys(this.state.files).length) this.state.ready = false;
+    this.supp = new Supplements(root,this.catalog,()=>this.writePlaylist());
     this.save();
     this.writePlaylist();
   }
-  directory(seq) { return path.join(this.media, String(seq)); }
+  slot(seq) {
+    const n=this.urls.length;
+    if (this.state.slotOrder[seq%n] === this.urls[seq%n]) return seq;
+    return Math.floor(seq/n)*n + this.state.slotOrder.indexOf(this.urls[seq%n]);
+  }
+  queue() {
+    const result=[];
+    for (const seq of windowFor(this.state.current).filter(n=>n>=this.state.current)) {
+      const lecture=this.state.files[seq];
+      if (!lecture) break;
+      result.push({ seq, path:lecture.path });
+      for (const job of this.supp.entries(this.urls[seq%this.urls.length])) {
+        result.push({seq, path:job.file, key:job.key, label:lecture.title+' supplementary content — '+job.title});
+      }
+    }
+    const offset=result.findIndex(item=>item.seq===this.state.current && item.key===this.state.extra && item.key);
+    return offset>0 ? result.slice(offset) : result;
+  }
+  directory(seq) { return path.join(this.media, String(this.slot(seq))); }
   save() {
     fs.writeFileSync(this.statePath + '.tmp', JSON.stringify(this.state, null, 2) + '\n');
     fs.renameSync(this.statePath + '.tmp', this.statePath);
   }
   writePlaylist() {
-    const queue = this.state.ready ? forwardQueue(this.state) : [];
+    const queue = this.state.ready ? this.queue() : [];
     if (!queue.length) {
       if (fs.existsSync(this.playlist)) fs.unlinkSync(this.playlist);
       return;
     }
-    const content = '#EXTM3U\n' + queue.join('\n') + '\n';
+    const content = '#EXTM3U\n' + queue.map(item => (item.label ? '#EXTINF:-1,'+item.label.replace(/[\r\n]/g,' ')+'\n' : '')+item.path).join('\n') + '\n';
     if (this.lastPlaylist === content && fs.existsSync(this.playlist)) return;
     fs.writeFileSync(this.playlist + '.tmp', content);
     fs.renameSync(this.playlist + '.tmp', this.playlist);
@@ -58,18 +86,24 @@ export class Engine {
     try {
       const currentPath = await this.ipc(['get_property', 'path']);
       this.player.connected = true;
-      const entry = Object.entries(this.state.files).find(([, file]) => file.path === currentPath);
+      let entry = Object.entries(this.state.files).find(([, file]) => file.path === currentPath);
+      let extra;
+      if (!entry) {
+        const item = this.queue().find(q => q.key && q.path === currentPath);
+        if (item) { entry=[item.seq]; extra=item.key; }
+      }
       this.player.managed = Boolean(entry);
       if (!entry) return; // Leave unrelated IINA videos alone.
       const seq = Number(entry[0]);
-      if (seq !== this.state.current) {
+      if (seq !== this.state.current || extra !== this.state.extra) {
+        this.state.extra = extra;
         this.state.current = seq;
         this.save();
         this.writePlaylist();
       }
       this.player.paused = await this.ipc(['get_property', 'pause']);
       this.player.position = await this.ipc(['get_property', 'time-pos']).catch(() => null);
-      const expected = forwardQueue(this.state);
+      const expected = this.queue().map(item => item.path);
       // These apply only to this managed playback session.
       await this.ipc(['set_property', 'keep-open', 'yes']);
       await this.ipc(['set_property', 'loop-playlist', 'no']);
@@ -93,17 +127,17 @@ export class Engine {
     }
   }
   prune() {
-    const keep = new Set(windowFor(this.state.current).map(String));
+    const keep = new Set(windowFor(this.state.current).map(seq=>String(this.slot(seq))));
     let changed = false;
     // Delete only app-owned numbered directories, including orphaned partial downloads.
     for (const name of fs.readdirSync(this.media)) {
-      if (!/^\d+$/.test(name) || keep.has(name) || Number(name) === this.active?.seq) continue;
+      if (!/^\d+$/.test(name) || keep.has(name) || (this.active && Number(name) === this.slot(this.active.seq))) continue;
       fs.rmSync(path.join(this.media, name), { recursive: true, force: true });
-      delete this.state.files[name];
+      for (const seq of Object.keys(this.state.files)) if (this.slot(Number(seq)) === Number(name)) delete this.state.files[seq];
       changed = true;
     }
     for (const name of fs.readdirSync(this.logsDirectory)) {
-      if (/^\d+\.log$/.test(name) && !keep.has(name.slice(0, -4)) && Number(name.slice(0, -4)) !== this.active?.seq) {
+      if (/^\d+\.log$/.test(name) && !keep.has(name.slice(0, -4)) && (!this.active || Number(name.slice(0,-4)) !== this.slot(this.active.seq))) {
         fs.unlinkSync(path.join(this.logsDirectory, name));
       }
     }
@@ -119,7 +153,7 @@ export class Engine {
     if (this.state.retry?.seq === seq && Date.now() < this.state.retry.nextAttempt) return;
     this.abort = new AbortController();
     this.active = { seq, progress: 'Starting yt-dlp…' };
-    const log = text => fs.appendFileSync(path.join(this.logsDirectory, `${seq}.log`), text);
+    const log = text => fs.appendFileSync(path.join(this.logsDirectory, `${this.slot(seq)}.log`), text);
     log(`\n--- ${new Date().toISOString()} · Video ${seq % this.urls.length + 1} · Starting yt-dlp ---\n`);
     this.downloadTask = this.downloader(this.urls[seq % this.urls.length], this.directory(seq), {
       signal: this.abort.signal,
@@ -159,6 +193,7 @@ export class Engine {
     await this.pollPlayer();
     this.prune();
     this.startDownload();
+    this.supp.tick();
   }
   async run() {
     while (!this.stopping) {
@@ -171,6 +206,7 @@ export class Engine {
     clearTimeout(this.timer);
     this.wake?.();
     this.abort?.abort();
+    await this.supp.stop();
     await this.downloadTask?.catch(() => {});
   }
   logs() {
@@ -178,16 +214,16 @@ export class Engine {
       .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)))
       .map(name => {
         const seq = Number(name.slice(0, -4));
-        return { seq, number: seq % this.urls.length + 1,
+        return { seq, number: this.urls.indexOf(this.state.slotOrder[seq % this.urls.length])+1,
           text: fs.readFileSync(path.join(this.logsDirectory, name), 'utf8') };
       });
   }
   status() {
     const describe = seq => ({ seq, number: seq % this.urls.length + 1, cycle: Math.floor(seq / this.urls.length) + 1,
       url: this.urls[seq % this.urls.length], title: this.state.files[seq]?.title || `Video ${seq % this.urls.length + 1}` });
-    return { ready: this.state.ready, player: this.player, current: describe(this.state.current),
+    return { supplementary: {approved:this.supp.approved, complete:this.supp.complete, active:this.state.extra && this.supp.data.jobs.find(j=>j.key===this.state.extra)?.title}, ready: this.state.ready, player: this.player, current: describe(this.state.current),
       download: this.active ? { ...this.active, video: describe(this.active.seq) } : null,
       retry: this.state.retry, playlist: this.playlist,
-      window: windowFor(this.state.current).map(seq => ({ ...describe(seq), available: Boolean(this.state.files[seq]), current: seq === this.state.current })) };
+      window: windowFor(this.state.current).map(seq => ({ ...describe(seq), extras:this.supp.entries(this.urls[seq%this.urls.length]).length, available: Boolean(this.state.files[seq]), current: seq === this.state.current })) };
   }
 }

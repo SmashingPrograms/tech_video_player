@@ -77,7 +77,7 @@ Optional environment variables:
 
 The launchd template includes Homebrew's standard executable directories. If you customize environment variables, add them to its `EnvironmentVariables` dictionary before installing it.
 
-Stop the app and IINA before changing `videos.txt`. To start a new list from its beginning, remove `data/state.json`, `playlist.m3u8`, and the app-owned `videos/managed/` directory, then restart. The app refuses a changed list while old state exists so old cache files cannot silently map to different URLs. A corrupt state file likewise causes an explicit startup failure rather than resetting playback without notice.
+Stop the app and IINA before changing `videos.txt`. To start a new list from its beginning, remove `data/state.json`, `playlist.m3u8`, and the app-owned `videos/managed/` directory, then restart. The app accepts reordered unique lecture URLs and bracket edits. It refuses a different set of lectures while old state exists so old cache files cannot silently map to different URLs. A corrupt state file likewise causes an explicit startup failure rather than resetting playback without notice.
 
 If the dashboard says IINA is disconnected, verify the socket option, restart IINA, and open the generated playlist. If downloads fail, the dashboard shows yt-dlp's error; update yt-dlp as needed. The process uses `--ignore-config` for predictable output; it does not load your personal yt-dlp config. Each attempt has a four-hour timeout. Download URLs must be individually accessible to yt-dlp.
 
@@ -88,3 +88,13 @@ npm test
 ```
 
 Tests use temporary caches, fake downloads, and a simulated mpv endpoint; they do not download the real list or require IINA. Actual IINA UI behavior and live YouTube availability require an end-to-end check on the configured Mac.
+
+## Supplementary content
+
+Place a comma-separated bracket list on the line below a lecture. Entries can be YouTube video IDs, playlist IDs starting with PL, or video/playlist URLs. Preparation starts on app startup. See **Supplementary downloads** on the dashboard for progress, failures and retries.
+
+The supplementary worker waits 90 seconds after each media download attempt before fetching another media file. This includes playlist members. Ordinary lecture buffering runs independently. Supplementary files persist under `videos/supplementary/`; checkpoints and source metadata live in `data/supplementary.json`. The ordinary six-lecture cache still rotates. Reordering an existing list of unique lecture URLs preserves downloaded lectures and the playhead.
+
+Direct videos are included regardless of their parent lecture's upload date. A playlist includes only members uploaded at or before the lecture. A date without a time can establish eligibility on different days. An ambiguous same-day cutoff is reported as a failure. Members are sorted by upload time; a merged playlist takes its first member's date for placement among direct videos. If only dates are known, equal dates retain source order. FFmpeg normalizes playlist members to 720p/30 fps with stereo audio before concatenation. Allow space for the original members, normalized parts and final file during assembly.
+
+Until all sources are ready, the live queue and reopening playlist skip the entire supplementary collection. **Approve available content** enables completed items early. An incomplete playlist stays out until its merge succeeds. Each supplementary file plays under its parent lecture, and reopening resumes at the saved supplementary item. A playlist with zero eligible members counts as complete and contributes no file.

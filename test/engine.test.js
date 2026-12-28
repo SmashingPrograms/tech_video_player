@@ -152,3 +152,32 @@ test('manual retry bypasses backoff, preserves failures, and prevents overlappin
   assert.equal(engine.state.retry.retries, 2);
   assert.ok(engine.state.retry.nextAttempt > Date.now());
 });
+
+test('reordering lectures preserves active file, gates all extras, and resumes inside an approved group', async t => {
+  const {engine,root,ipc,downloader,player}=fixture(t);
+  await fill(engine);
+  player.path=engine.state.files[1].path;
+  await engine.tick();
+  const urls=[...engine.urls];
+  [urls[1],urls[2]]=[urls[2],urls[1]];
+  urls[2]+='\n[ abcdefghijk, lmnopqrstuv ]';
+  fs.writeFileSync(path.join(root,'videos.txt'),urls.join('\n'));
+  const updated=new Engine(root,{ipc,downloader});
+  assert.equal(updated.state.current,2);
+  assert.equal(updated.state.files[2].path,player.path);
+  const [first,second]=updated.supp.data.jobs;
+  first.file=path.join(root,'clip.mkv');
+  fs.writeFileSync(first.file,'clip');
+  Object.assign(first,{status:'ready',time:2,title:'Clip'});
+  second.status='failed';
+  assert.equal(updated.queue().some(q=>q.key),false);
+  updated.supp.approve();
+  assert.equal(updated.queue()[1].key,first.key);
+  player.path=first.file;
+  await updated.pollPlayer();
+  assert.equal(updated.state.extra,first.key);
+  assert.equal(updated.state.current,2);
+  const restarted=new Engine(root,{ipc,downloader});
+  assert.equal(restarted.queue()[0].path,first.file);
+  assert.equal(restarted.status().window.length,6);
+});
