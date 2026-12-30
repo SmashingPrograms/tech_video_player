@@ -3,7 +3,17 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "scripts": { "start": "node src/server.js", "test": "node --test", "launchd:generate": "node scripts/launchd.js" },
-  "dependencies": { "express": "^5.1.0", "htmx.org": "^2.0.4" }
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "launchd:generate": "node scripts/launchd.js",
+    "player": "node scripts/open-player.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "htmx.org": "^2.0.4"
+  }
 }

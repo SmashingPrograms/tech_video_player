@@ -11,20 +11,13 @@ npm ci
 
 Put one video URL per line in `videos.txt`. Blank lines and lines beginning with `#` are ignored. The existing list is used as-is; its order is preserved.
 
-In **IINA → Settings → Advanced**, enable advanced settings and add these **Additional mpv options**:
-
-| Name | Value |
-| --- | --- |
-| `input-ipc-server` | `/tmp/tech-video-player.sock` |
-| `keep-open` | `yes` |
-
-Restart IINA after changing these settings. Use one IINA playback window for this app, and turn off shuffle and repeat. The app disables mpv repeat during managed playback. IINA's [IPC setup discussion](https://github.com/iina/iina/issues/3370) explains the socket configuration; the [mpv manual](https://mpv.io/manual/stable/#json-ipc) documents the interface.
+Start the server, then run `npm run player` once the next lecture is available. This opens a dedicated IINA instance with a project-specific socket. Use this launcher whenever reopening the lecture player. Other IINA instances can play independent playlists.
 
 ```sh
 npm start
 ```
 
-Visit **http://127.0.0.1:3000**. The app downloads the first six videos, one at a time, then creates **`playlist.m3u8` in this project directory**. Open that file in IINA. Keep the app running while IINA plays. HTMX is served locally; the dashboard does not need a CDN.
+Visit **http://127.0.0.1:3000**. The app downloads the first six videos, one at a time, then creates **`playlist.m3u8` in this project directory**. Run `npm run player` to open it. Keep the app running while IINA plays. HTMX is served locally; the dashboard does not need a CDN.
 
 The dashboard includes live, scrollable code blocks with full yt-dlp stdout and stderr, including retry history. Logs survive app restarts in `data/download-logs/` and are deleted when their video leaves the rolling cache. Output from processes run before logging was enabled cannot be recovered.
 
@@ -72,14 +65,13 @@ Optional environment variables:
 | Variable | Default |
 | --- | --- |
 | `PORT` | `3000` |
-| `IINA_SOCKET` | `/tmp/tech-video-player.sock` |
 | `YT_DLP` | `yt-dlp` found on PATH |
 
 The launchd template includes Homebrew's standard executable directories. If you customize environment variables, add them to its `EnvironmentVariables` dictionary before installing it.
 
 Stop the app and IINA before changing `videos.txt`. To start a new list from its beginning, remove `data/state.json`, `playlist.m3u8`, and the app-owned `videos/managed/` directory, then restart. The app accepts reordered unique lecture URLs and bracket edits. It refuses a different set of lectures while old state exists so old cache files cannot silently map to different URLs. A corrupt state file likewise causes an explicit startup failure rather than resetting playback without notice.
 
-If the dashboard says IINA is disconnected, verify the socket option, restart IINA, and open the generated playlist. If downloads fail, the dashboard shows yt-dlp's error; update yt-dlp as needed. The process uses `--ignore-config` for predictable output; it does not load your personal yt-dlp config. Each attempt has a four-hour timeout. Download URLs must be individually accessible to yt-dlp.
+If the dashboard says IINA is disconnected, run `npm run player` to open the dedicated lecture window. If downloads fail, the dashboard shows yt-dlp's error; update yt-dlp as needed. The process uses `--ignore-config` for predictable output; it does not load your personal yt-dlp config. Each attempt has a four-hour timeout. Download URLs must be individually accessible to yt-dlp.
 
 ## Tests
 

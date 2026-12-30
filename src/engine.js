@@ -6,7 +6,7 @@ import { download } from './download.js';
 import { windowFor, failedAttempt } from './model.js';
 
 export class Engine {
-  constructor(root, { ipc = command, downloader = download, socket = process.env.IINA_SOCKET || '/tmp/tech-video-player.sock' } = {}) {
+  constructor(root, { ipc = command, downloader = download, socket = path.join(root,'data','lecture-player.sock') } = {}) {
     this.root = root;
     this.ipc = (...args) => ipc(socket, ...args);
     this.downloader = downloader;

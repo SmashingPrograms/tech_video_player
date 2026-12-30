@@ -39,7 +39,7 @@
   </style>
 </head>
 <body>
-  <header><h1>Video loop</h1><p>Once the first six downloads finish, open <strong>playlist.m3u8</strong> in IINA to start playback. Keep this dashboard handy to check progress or retry a failed download.</p></header>
+  <header><h1>Video loop</h1><p>Once the first six downloads finish, run <code>npm run player</code> to start playback. Keep this dashboard handy to check progress or retry a failed download.</p></header>
   <p id="offline" hidden>Connection lost. Displayed status may be stale; reconnecting…</p>
   <main hx-get="/status" hx-trigger="load, every 2s, retry-updated from:body" hx-swap="innerHTML">Loading status…</main>
   <div id="retry-result" role="status" aria-live="polite"></div>
